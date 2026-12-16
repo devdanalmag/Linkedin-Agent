@@ -1,0 +1,35 @@
+{
+  "name": "linkedin-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Scheduled, browser-triggered AI LinkedIn content assistant Chrome Extension (Manifest V3)",
+  "scripts": {
+    "generate:icons": "node scripts/generate-icons.mjs",
+    "typecheck": "tsc --noEmit",
+    "build:app": "vite build",
+    "build:content": "vite build --config vite.content.config.ts",
+    "build": "npm run generate:icons && npm run typecheck && npm run build:app && npm run build:content",
+    "dev": "vite build --watch",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@google/genai": "^3.5.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/chrome": "^0.0.321",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.2",
+    "vitest": "^3.1.2"
+  }
+}
