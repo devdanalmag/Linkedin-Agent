@@ -357,6 +357,44 @@ async function dataUrlToFile(
   return new File([blob], fileName, { type: mimeType || blob.type || 'image/png' });
 }
 
+function findModalContainer(editor: HTMLElement): ParentNode {
+  const modal = editor.closest<HTMLElement>(
+    '[role="dialog"], dialog, [aria-modal="true"], .artdeco-modal, .share-creation-state, [class*="share-box"], [class*="compose"]',
+  );
+  if (modal) return modal;
+  const root = editor.getRootNode();
+  if (root instanceof ShadowRoot) return root;
+  return editor.ownerDocument.body;
+}
+
+function countPreviewImages(scope: ParentNode): { total: number; blobOrData: number } {
+  const imgs = Array.from(scope.querySelectorAll<HTMLImageElement>('img'));
+  let blobOrData = 0;
+  for (const img of imgs) {
+    const src = img.getAttribute('src') || '';
+    if (src.startsWith('blob:') || src.startsWith('data:image/')) {
+      blobOrData++;
+    }
+  }
+  return { total: imgs.length, blobOrData };
+}
+
+async function waitForImagePreview(
+  scope: ParentNode,
+  before: { total: number; blobOrData: number },
+  timeoutMs = 1_100,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const now = countPreviewImages(scope);
+    if (now.blobOrData > before.blobOrData || now.total > before.total) {
+      return true;
+    }
+    await sleep(140);
+  }
+  return false;
+}
+
 async function tryAttachImage(
   editor: HTMLElement,
   payload: PreparePayload,
@@ -369,7 +407,10 @@ async function tryAttachImage(
     payload.imageMimeType ?? 'image/png',
   );
 
-  // 1. Search for an <input type="file"> inside the editor's root/modal first, then all roots
+  const modalScope = findModalContainer(editor);
+  const beforeImgs = countPreviewImages(modalScope);
+
+  // Strategy 1: Search for an <input type="file"> inside the editor's root/modal first, then all roots
   const editorRoot = editor.getRootNode();
   const orderedRoots: SearchRoot[] = [];
   if (editorRoot instanceof Document || editorRoot instanceof ShadowRoot) {
@@ -392,16 +433,44 @@ async function tryAttachImage(
         const dt = new DataTransfer();
         dt.items.add(file);
         imageInput.files = dt.files;
-        imageInput.dispatchEvent(new Event('change', { bubbles: true }));
         imageInput.dispatchEvent(new Event('input', { bubbles: true }));
-        return true;
+        imageInput.dispatchEvent(new Event('change', { bubbles: true }));
+        if (await waitForImagePreview(modalScope, beforeImgs, 1_200)) {
+          return true;
+        }
       } catch {
         // Continue to next strategy
       }
     }
   }
 
-  // 2. Fallback: synthetic paste of the image file onto the editor
+  // Strategy 2: Synthetic drag-and-drop onto the composer / modal (supported by LinkedIn's dropzone)
+  const dropTargets: HTMLElement[] = [editor];
+  if (modalScope instanceof HTMLElement && modalScope !== editor) {
+    dropTargets.push(modalScope);
+  }
+
+  for (const target of dropTargets) {
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      for (const type of ['dragenter', 'dragover', 'drop'] as const) {
+        const dragEvent = new DragEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: dt,
+        });
+        target.dispatchEvent(dragEvent);
+      }
+      if (await waitForImagePreview(modalScope, beforeImgs, 900)) {
+        return true;
+      }
+    } catch {
+      // Continue to next strategy
+    }
+  }
+
+  // Strategy 3: Synthetic paste of the image file onto the focused editor
   try {
     editor.focus();
     const dt = new DataTransfer();
@@ -411,11 +480,17 @@ async function tryAttachImage(
       cancelable: true,
       clipboardData: dt,
     });
-    const handled = !editor.dispatchEvent(pasteEvent);
-    return handled;
+    editor.dispatchEvent(pasteEvent);
+    if (await waitForImagePreview(modalScope, beforeImgs, 900)) {
+      return true;
+    }
   } catch {
-    return false;
+    // Fall through
   }
+
+  // Leave focus in editor so a single Ctrl+V attaches the pre-copied image immediately
+  editor.focus();
+  return false;
 }
 
 async function handlePrepareComposer(

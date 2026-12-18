@@ -1,5 +1,5 @@
 import type { ContentScriptResponse } from '../types';
-import { blobToDataUrl } from './images';
+import { blobToDataUrl, copyImageBlobToClipboard } from './images';
 
 async function waitForTabComplete(tabId: number, timeoutMs = 15_000): Promise<void> {
   const existing = await chrome.tabs.get(tabId);
@@ -43,6 +43,18 @@ export async function preparePostInLinkedIn(params: {
   imageName?: string | null;
   imageMimeType?: string | null;
 }): Promise<ContentScriptResponse> {
+  // Pre-copy image to clipboard while the Assistant still has user-gesture focus,
+  // so if LinkedIn rejects untrusted synthetic file uploads, the user only needs Ctrl+V.
+  let preCopiedImage = false;
+  if (params.imageBlob) {
+    try {
+      await copyImageBlobToClipboard(params.imageBlob);
+      preCopiedImage = true;
+    } catch {
+      preCopiedImage = false;
+    }
+  }
+
   const response = (await chrome.runtime.sendMessage({
     type: 'OPEN_LINKEDIN_TAB',
     focus: true,
@@ -75,6 +87,14 @@ export async function preparePostInLinkedIn(params: {
         imageMimeType: params.imageMimeType ?? params.imageBlob?.type ?? 'image/png',
       },
     })) as ContentScriptResponse;
+
+    if (result.ok && params.imageBlob && !result.imageAttached && preCopiedImage) {
+      return {
+        ...result,
+        message:
+          'Composer prepared! Caption is filled in and your image is already copied to clipboard — just press Ctrl+V in the editor, then click Post.',
+      };
+    }
 
     return result;
   } catch (err) {
